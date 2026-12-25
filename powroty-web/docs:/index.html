@@ -1,0 +1,3019 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<style>
+			#panel {
+				position: absolute;
+				top: 10px;
+				left: 10px;
+				z-index: 1000;
+				background: white;
+				padding: 15px;
+				border-radius: 10px;
+				box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+				font-family: sans-serif;
+			}
+
+			#panel label {
+				display: block;
+				margin: 6px 0;
+			}
+		</style>
+		<meta charset="utf-8" />
+		<meta http-equiv="X-UA-Compatible" content="IE=edge" />
+		<meta
+			name="viewport"
+			content="initial-scale=1,user-scalable=no,maximum-scale=1,width=device-width"
+		/>
+		<meta name="mobile-web-app-capable" content="yes" />
+		<meta name="apple-mobile-web-app-capable" content="yes" />
+		<link rel="stylesheet" href="css/leaflet.css" />
+		<link rel="stylesheet" href="css/L.Control.Layers.Tree.css" />
+		<link rel="stylesheet" href="css/qgis2web.css" />
+		<link rel="stylesheet" href="css/fontawesome-all.min.css" />
+		<link rel="stylesheet" href="css/leaflet.photon.css" />
+		<style>
+			html,
+			body,
+			#map {
+				width: 100%;
+				height: 100%;
+				padding: 0;
+				margin: 0;
+			}
+		</style>
+		<title></title>
+	</head>
+	<body>
+		<div id="panel">
+			<h2>poWROty</h2>
+
+			<label>
+				<input type="checkbox" id="layer-uczelnia" />
+				Pokaż wybraną uczelnię
+			</label>
+
+			<label for="wybor-uczelni">Wybierz uczelnię:</label>
+
+			<select id="wybor-uczelni">
+				<option value="">— Wybierz uczelnię —</option>
+
+				<option value="pwr">PWr — Politechnika Wrocławska</option>
+
+				<option value="uwr">UWr — Uniwersytet Wrocławski</option>
+
+				<option value="upwr">
+					UPWr — Uniwersytet Przyrodniczy we Wrocławiu
+				</option>
+
+				<option value="umed">
+					UMW — Uniwersytet Medyczny im. Piastów Śląskich we Wrocławiu
+				</option>
+
+				<option value="uew">UEW — Uniwersytet Ekonomiczny we Wrocławiu</option>
+
+				<option value="awf">
+					AWF — Akademia Wychowania Fizycznego im. Polskich Olimpijczyków we
+					Wrocławiu
+				</option>
+
+				<option value="awl">
+					AWL — Akademia Wojsk Lądowych im. generała Tadeusza Kościuszki
+				</option>
+			</select>
+
+			<label>
+				<input type="checkbox" id="layer-przystanki" checked />
+				Przystanki
+			</label>
+
+			<label>
+				<input type="checkbox" id="layer-survival" checked />
+				Survival points
+			</label>
+
+			<label>
+				<input type="checkbox" id="layer-polecane" checked />
+				Polecane miejsca
+			</label>
+		</div>
+		<div id="map"></div>
+		<script src="js/qgis2web_expressions.js"></script>
+		<script src="js/leaflet.js"></script>
+		<script src="js/L.Control.Layers.Tree.min.js"></script>
+		<script src="js/leaflet.rotatedMarker.js"></script>
+		<script src="js/leaflet.pattern.js"></script>
+		<script src="js/leaflet-hash.js"></script>
+		<script src="js/Autolinker.min.js"></script>
+		<script src="js/rbush.min.js"></script>
+		<script src="js/labelgun.min.js"></script>
+		<script src="js/labels.js"></script>
+		<script src="js/leaflet.photon.js"></script>
+		<script src="data/uniwersytety_poligonamenity_university_wrocaw_1.js"></script>
+		<script src="data/bus_stop_wroclawhighway_bus_stop_wrocaw_2.js"></script>
+		<script src="data/tram_stop_wroclawrailway_tram_stop_wrocaw_3.js"></script>
+		<script src="data/uniwerystety_pktamenity_university_wrocaw_4.js"></script>
+		<script>
+			var map = L.map('map', {
+				zoomControl: false,
+				maxZoom: 28,
+				minZoom: 1,
+			}).fitBounds([
+				[51.08427839702755, 17.004331007834],
+				[51.11725761899107, 17.098541385129558],
+			]);
+			var hash = new L.Hash(map);
+			map.attributionControl.setPrefix(
+				'<a href="https://github.com/qgis2web/qgis2web" target="_blank">qgis2web</a> &middot; <a href="https://leafletjs.com" title="A JS library for interactive maps">Leaflet</a> &middot; <a href="https://qgis.org">QGIS</a>',
+			);
+			var autolinker = new Autolinker({
+				truncate: { length: 30, location: 'smart' },
+			});
+			// remove popup's row if "visible-with-data"
+			function removeEmptyRowsFromPopupContent(content, feature) {
+				var tempDiv = document.createElement('div');
+				tempDiv.innerHTML = content;
+				var rows = tempDiv.querySelectorAll('tr');
+				for (var i = 0; i < rows.length; i++) {
+					var td = rows[i].querySelector('td.visible-with-data');
+					var key = td ? td.id : '';
+					if (
+						td &&
+						td.classList.contains('visible-with-data') &&
+						feature.properties[key] == null
+					) {
+						rows[i].parentNode.removeChild(rows[i]);
+					}
+				}
+				return tempDiv.innerHTML;
+			}
+			// modify popup if contains media
+			function addClassToPopupIfMedia(content, popup) {
+				var tempDiv = document.createElement('div');
+				tempDiv.innerHTML = content;
+				var imgTd = tempDiv.querySelector('td img');
+				if (imgTd) {
+					var src = imgTd.getAttribute('src');
+					if (/\.(jpg|jpeg|png|gif|bmp|webp|avif)$/i.test(src)) {
+						popup._contentNode.classList.add('media');
+						var img = popup._contentNode.querySelector('td img');
+						if (img) {
+							// If already loaded (cache), update immediately
+							if (img.complete && img.naturalHeight > 0) {
+								popup.update();
+							} else {
+								img.addEventListener('load', function () {
+									popup.update();
+								});
+								img.addEventListener('error', function () {
+									popup.update();
+								});
+							}
+						}
+					} else if (/\.(mp3|wav|ogg|aac)$/i.test(src)) {
+						var audio = document.createElement('audio');
+						audio.controls = true;
+						audio.src = src;
+						imgTd.parentNode.replaceChild(audio, imgTd);
+						popup._contentNode.classList.add('media');
+						setTimeout(function () {
+							popup.setContent(tempDiv.innerHTML);
+							popup.update();
+						}, 10);
+					} else if (/\.(mp4|webm|ogg|mov)$/i.test(src)) {
+						var video = document.createElement('video');
+						video.controls = true;
+						video.src = src;
+						video.style.width = '400px';
+						video.style.height = '300px';
+						video.style.maxHeight = '60vh';
+						video.style.maxWidth = '60vw';
+						imgTd.parentNode.replaceChild(video, imgTd);
+						popup._contentNode.classList.add('media');
+						// Aggiorna il popup quando il video carica i metadati
+						video.addEventListener('loadedmetadata', function () {
+							popup.update();
+						});
+						setTimeout(function () {
+							popup.setContent(tempDiv.innerHTML);
+							popup.update();
+						}, 10);
+					} else {
+						popup._contentNode.classList.remove('media');
+					}
+				} else {
+					popup._contentNode.classList.remove('media');
+				}
+			}
+			var zoomControl = L.control
+				.zoom({
+					position: 'topleft',
+				})
+				.addTo(map);
+			var bounds_group = new L.featureGroup([]);
+			function setBounds() {}
+			map.createPane('pane_OSM_0');
+			map.getPane('pane_OSM_0').style.zIndex = 400;
+			var layer_OSM_0 = L.tileLayer(
+				'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+				{
+					pane: 'pane_OSM_0',
+					opacity: 1.0,
+					attribution: '',
+					minZoom: 1,
+					maxZoom: 28,
+					minNativeZoom: 0,
+					maxNativeZoom: 18,
+				},
+			);
+			layer_OSM_0;
+			map.addLayer(layer_OSM_0);
+			function pop_uniwersytety_poligonamenity_university_wrocaw_1(
+				feature,
+				layer,
+			) {
+				var popupContent =
+					'<table>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['fid'] !== null
+						? autolinker.link(
+								String(feature.properties['fid'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['full_id'] !== null
+						? autolinker.link(
+								String(feature.properties['full_id'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['osm_id'] !== null
+						? autolinker.link(
+								String(feature.properties['osm_id'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['osm_type'] !== null
+						? autolinker.link(
+								String(feature.properties['osm_type'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['amenity'] !== null
+						? autolinker.link(
+								String(feature.properties['amenity'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['description'] !== null
+						? autolinker.link(
+								String(feature.properties['description'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['ref:ckkp'] !== null
+						? autolinker.link(
+								String(feature.properties['ref:ckkp'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['operator:wikipedia'] !== null
+						? autolinker.link(
+								String(feature.properties['operator:wikipedia'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['operator:wikidata'] !== null
+						? autolinker.link(
+								String(feature.properties['operator:wikidata'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['name:etymology:wikidata'] !== null
+						? autolinker.link(
+								String(feature.properties['name:etymology:wikidata'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['contact:website'] !== null
+						? autolinker.link(
+								String(feature.properties['contact:website'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['contact:phone'] !== null
+						? autolinker.link(
+								String(feature.properties['contact:phone'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['contact:fax'] !== null
+						? autolinker.link(
+								String(feature.properties['contact:fax'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['addr:street:sym_ul'] !== null
+						? autolinker.link(
+								String(feature.properties['addr:street:sym_ul'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['source:addr'] !== null
+						? autolinker.link(
+								String(feature.properties['source:addr'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['int_name'] !== null
+						? autolinker.link(
+								String(feature.properties['int_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['alt_name'] !== null
+						? autolinker.link(
+								String(feature.properties['alt_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['name:de'] !== null
+						? autolinker.link(
+								String(feature.properties['name:de'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['short_name'] !== null
+						? autolinker.link(
+								String(feature.properties['short_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['old_official_name'] !== null
+						? autolinker.link(
+								String(feature.properties['old_official_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['old_name'] !== null
+						? autolinker.link(
+								String(feature.properties['old_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['department'] !== null
+						? autolinker.link(
+								String(feature.properties['department'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['addr:street'] !== null
+						? autolinker.link(
+								String(feature.properties['addr:street'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['addr:postcode'] !== null
+						? autolinker.link(
+								String(feature.properties['addr:postcode'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['addr:housenumber'] !== null
+						? autolinker.link(
+								String(feature.properties['addr:housenumber'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['addr:country'] !== null
+						? autolinker.link(
+								String(feature.properties['addr:country'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['addr:city'] !== null
+						? autolinker.link(
+								String(feature.properties['addr:city'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['operator:de'] !== null
+						? autolinker.link(
+								String(feature.properties['operator:de'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['roof:shape'] !== null
+						? autolinker.link(
+								String(feature.properties['roof:shape'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['roof:colour'] !== null
+						? autolinker.link(
+								String(feature.properties['roof:colour'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['building:colour'] !== null
+						? autolinker.link(
+								String(feature.properties['building:colour'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['source:name'] !== null
+						? autolinker.link(
+								String(feature.properties['source:name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['opening_hours'] !== null
+						? autolinker.link(
+								String(feature.properties['opening_hours'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['image'] !== null
+						? autolinker.link(
+								String(feature.properties['image'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['contact:facebook'] !== null
+						? autolinker.link(
+								String(feature.properties['contact:facebook'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['tourism'] !== null
+						? autolinker.link(
+								String(feature.properties['tourism'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['long_name'] !== null
+						? autolinker.link(
+								String(feature.properties['long_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['historic'] !== null
+						? autolinker.link(
+								String(feature.properties['historic'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['nohousenumber'] !== null
+						? autolinker.link(
+								String(feature.properties['nohousenumber'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['building:levels'] !== null
+						? autolinker.link(
+								String(feature.properties['building:levels'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['building'] !== null
+						? autolinker.link(
+								String(feature.properties['building'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['check_date'] !== null
+						? autolinker.link(
+								String(feature.properties['check_date'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['barrier'] !== null
+						? autolinker.link(
+								String(feature.properties['barrier'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['wheelchair'] !== null
+						? autolinker.link(
+								String(feature.properties['wheelchair'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['toilets:wheelchair'] !== null
+						? autolinker.link(
+								String(feature.properties['toilets:wheelchair'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['name:pl'] !== null
+						? autolinker.link(
+								String(feature.properties['name:pl'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['name:en'] !== null
+						? autolinker.link(
+								String(feature.properties['name:en'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['fax'] !== null
+						? autolinker.link(
+								String(feature.properties['fax'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['email'] !== null
+						? autolinker.link(
+								String(feature.properties['email'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['ref'] !== null
+						? autolinker.link(
+								String(feature.properties['ref'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['operator:type'] !== null
+						? autolinker.link(
+								String(feature.properties['operator:type'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['phone'] !== null
+						? autolinker.link(
+								String(feature.properties['phone'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['faculty'] !== null
+						? autolinker.link(
+								String(feature.properties['faculty'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['wikipedia'] !== null
+						? autolinker.link(
+								String(feature.properties['wikipedia'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['wikidata'] !== null
+						? autolinker.link(
+								String(feature.properties['wikidata'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['website'] !== null
+						? autolinker.link(
+								String(feature.properties['website'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['type'] !== null
+						? autolinker.link(
+								String(feature.properties['type'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['ref:nid'] !== null
+						? autolinker.link(
+								String(feature.properties['ref:nid'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['operator'] !== null
+						? autolinker.link(
+								String(feature.properties['operator'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['official_name'] !== null
+						? autolinker.link(
+								String(feature.properties['official_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['name'] !== null
+						? autolinker.link(
+								String(feature.properties['name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['landuse'] !== null
+						? autolinker.link(
+								String(feature.properties['landuse'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['heritage:operator'] !== null
+						? autolinker.link(
+								String(feature.properties['heritage:operator'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['heritage:description'] !== null
+						? autolinker.link(
+								String(feature.properties['heritage:description'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['heritage'] !== null
+						? autolinker.link(
+								String(feature.properties['heritage'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                </table>';
+				var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+				layer.on('popupopen', function (e) {
+					addClassToPopupIfMedia(content, e.popup);
+				});
+				layer.bindPopup(content, { maxHeight: 400 });
+			}
+
+			function style_uniwersytety_poligonamenity_university_wrocaw_1_0() {
+				return {
+					pane: 'pane_uniwersytety_poligonamenity_university_wrocaw_1',
+					opacity: 1,
+					color: 'rgba(35,35,35,1.0)',
+					dashArray: '',
+					lineCap: 'butt',
+					lineJoin: 'miter',
+					weight: 1.0,
+					fill: true,
+					fillOpacity: 1,
+					fillColor: 'rgba(243,166,178,1.0)',
+					interactive: true,
+				};
+			}
+			map.createPane('pane_uniwersytety_poligonamenity_university_wrocaw_1');
+			map.getPane(
+				'pane_uniwersytety_poligonamenity_university_wrocaw_1',
+			).style.zIndex = 401;
+			map.getPane('pane_uniwersytety_poligonamenity_university_wrocaw_1').style[
+				'mix-blend-mode'
+			] = 'normal';
+			var layer_uniwersytety_poligonamenity_university_wrocaw_1 = new L.geoJson(
+				json_uniwersytety_poligonamenity_university_wrocaw_1,
+				{
+					attribution: '',
+					interactive: true,
+					dataVar: 'json_uniwersytety_poligonamenity_university_wrocaw_1',
+					layerName: 'layer_uniwersytety_poligonamenity_university_wrocaw_1',
+					pane: 'pane_uniwersytety_poligonamenity_university_wrocaw_1',
+					onEachFeature: pop_uniwersytety_poligonamenity_university_wrocaw_1,
+					style: style_uniwersytety_poligonamenity_university_wrocaw_1_0,
+				},
+			);
+			bounds_group.addLayer(
+				layer_uniwersytety_poligonamenity_university_wrocaw_1,
+			);
+			map.addLayer(layer_uniwersytety_poligonamenity_university_wrocaw_1);
+			function pop_bus_stop_wroclawhighway_bus_stop_wrocaw_2(feature, layer) {
+				var popupContent =
+					'<table>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['fid'] !== null
+						? autolinker.link(
+								String(feature.properties['fid'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['full_id'] !== null
+						? autolinker.link(
+								String(feature.properties['full_id'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['osm_id'] !== null
+						? autolinker.link(
+								String(feature.properties['osm_id'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['osm_type'] !== null
+						? autolinker.link(
+								String(feature.properties['osm_type'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['highway'] !== null
+						? autolinker.link(
+								String(feature.properties['highway'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['passenger_information_display:speech_output'] !==
+					null
+						? autolinker.link(
+								String(
+									feature.properties[
+										'passenger_information_display:speech_output'
+									],
+								)
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['end_date'] !== null
+						? autolinker.link(
+								String(feature.properties['end_date'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['name:signed'] !== null
+						? autolinker.link(
+								String(feature.properties['name:signed'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['image:2'] !== null
+						? autolinker.link(
+								String(feature.properties['image:2'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['start_date'] !== null
+						? autolinker.link(
+								String(feature.properties['start_date'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['surface'] !== null
+						? autolinker.link(
+								String(feature.properties['surface'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['request_stop_ref'] !== null
+						? autolinker.link(
+								String(feature.properties['request_stop_ref'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['noref'] !== null
+						? autolinker.link(
+								String(feature.properties['noref'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['noname'] !== null
+						? autolinker.link(
+								String(feature.properties['noname'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['request_stop'] !== null
+						? autolinker.link(
+								String(feature.properties['request_stop'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['check_date:passenger_information_display'] !==
+					null
+						? autolinker.link(
+								String(
+									feature.properties[
+										'check_date:passenger_information_display'
+									],
+								)
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['check_date:departures_board'] !== null
+						? autolinker.link(
+								String(feature.properties['check_date:departures_board'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['bus_routes'] !== null
+						? autolinker.link(
+								String(feature.properties['bus_routes'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['kerb'] !== null
+						? autolinker.link(
+								String(feature.properties['kerb'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['ref:2'] !== null
+						? autolinker.link(
+								String(feature.properties['ref:2'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['check_date:bench'] !== null
+						? autolinker.link(
+								String(feature.properties['check_date:bench'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['alt_name'] !== null
+						? autolinker.link(
+								String(feature.properties['alt_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['source:position'] !== null
+						? autolinker.link(
+								String(feature.properties['source:position'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['check_date'] !== null
+						? autolinker.link(
+								String(feature.properties['check_date'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['survey:date'] !== null
+						? autolinker.link(
+								String(feature.properties['survey:date'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['mapillary'] !== null
+						? autolinker.link(
+								String(feature.properties['mapillary'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['local_ref'] !== null
+						? autolinker.link(
+								String(feature.properties['local_ref'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['inscription'] !== null
+						? autolinker.link(
+								String(feature.properties['inscription'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['layer'] !== null
+						? autolinker.link(
+								String(feature.properties['layer'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['disused:ref'] !== null
+						? autolinker.link(
+								String(feature.properties['disused:ref'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['image'] !== null
+						? autolinker.link(
+								String(feature.properties['image'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['note:ref'] !== null
+						? autolinker.link(
+								String(feature.properties['note:ref'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['covered'] !== null
+						? autolinker.link(
+								String(feature.properties['covered'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['official_name'] !== null
+						? autolinker.link(
+								String(feature.properties['official_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['ref:bus'] !== null
+						? autolinker.link(
+								String(feature.properties['ref:bus'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['on_demand'] !== null
+						? autolinker.link(
+								String(feature.properties['on_demand'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['note:location'] !== null
+						? autolinker.link(
+								String(feature.properties['note:location'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['description'] !== null
+						? autolinker.link(
+								String(feature.properties['description'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['source:location'] !== null
+						? autolinker.link(
+								String(feature.properties['source:location'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['old_name'] !== null
+						? autolinker.link(
+								String(feature.properties['old_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['departures_board'] !== null
+						? autolinker.link(
+								String(feature.properties['departures_board'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['tram'] !== null
+						? autolinker.link(
+								String(feature.properties['tram'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['check_date:shelter'] !== null
+						? autolinker.link(
+								String(feature.properties['check_date:shelter'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['wheelchair'] !== null
+						? autolinker.link(
+								String(feature.properties['wheelchair'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['passenger_information_display'] !== null
+						? autolinker.link(
+								String(feature.properties['passenger_information_display'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['lit'] !== null
+						? autolinker.link(
+								String(feature.properties['lit'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['bin'] !== null
+						? autolinker.link(
+								String(feature.properties['bin'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['tactile_paving'] !== null
+						? autolinker.link(
+								String(feature.properties['tactile_paving'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['shelter'] !== null
+						? autolinker.link(
+								String(feature.properties['shelter'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['bench'] !== null
+						? autolinker.link(
+								String(feature.properties['bench'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['ref'] !== null
+						? autolinker.link(
+								String(feature.properties['ref'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['public_transport'] !== null
+						? autolinker.link(
+								String(feature.properties['public_transport'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['operator'] !== null
+						? autolinker.link(
+								String(feature.properties['operator'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['network'] !== null
+						? autolinker.link(
+								String(feature.properties['network'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['name'] !== null
+						? autolinker.link(
+								String(feature.properties['name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['bus'] !== null
+						? autolinker.link(
+								String(feature.properties['bus'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                </table>';
+				var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+				layer.on('popupopen', function (e) {
+					addClassToPopupIfMedia(content, e.popup);
+				});
+				layer.bindPopup(content, { maxHeight: 400 });
+			}
+
+			function style_bus_stop_wroclawhighway_bus_stop_wrocaw_2_0() {
+				return {
+					pane: 'pane_bus_stop_wroclawhighway_bus_stop_wrocaw_2',
+					radius: 4.0,
+					opacity: 1,
+					color: 'rgba(35,35,35,1.0)',
+					dashArray: '',
+					lineCap: 'butt',
+					lineJoin: 'miter',
+					weight: 1,
+					fill: true,
+					fillOpacity: 1,
+					fillColor: 'rgba(152,125,183,1.0)',
+					interactive: false,
+				};
+			}
+			map.createPane('pane_bus_stop_wroclawhighway_bus_stop_wrocaw_2');
+			map.getPane(
+				'pane_bus_stop_wroclawhighway_bus_stop_wrocaw_2',
+			).style.zIndex = 402;
+			map.getPane('pane_bus_stop_wroclawhighway_bus_stop_wrocaw_2').style[
+				'mix-blend-mode'
+			] = 'normal';
+			var layer_bus_stop_wroclawhighway_bus_stop_wrocaw_2 = new L.geoJson(
+				json_bus_stop_wroclawhighway_bus_stop_wrocaw_2,
+				{
+					attribution: '',
+					interactive: false,
+					dataVar: 'json_bus_stop_wroclawhighway_bus_stop_wrocaw_2',
+					layerName: 'layer_bus_stop_wroclawhighway_bus_stop_wrocaw_2',
+					pane: 'pane_bus_stop_wroclawhighway_bus_stop_wrocaw_2',
+					onEachFeature: pop_bus_stop_wroclawhighway_bus_stop_wrocaw_2,
+					pointToLayer: function (feature, latlng) {
+						var context = {
+							feature: feature,
+							variables: {},
+						};
+						return L.circleMarker(
+							latlng,
+							style_bus_stop_wroclawhighway_bus_stop_wrocaw_2_0(feature),
+						);
+					},
+				},
+			);
+			bounds_group.addLayer(layer_bus_stop_wroclawhighway_bus_stop_wrocaw_2);
+			function pop_tram_stop_wroclawrailway_tram_stop_wrocaw_3(feature, layer) {
+				var popupContent =
+					'<table>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['fid'] !== null
+						? autolinker.link(
+								String(feature.properties['fid'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['full_id'] !== null
+						? autolinker.link(
+								String(feature.properties['full_id'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['osm_id'] !== null
+						? autolinker.link(
+								String(feature.properties['osm_id'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['osm_type'] !== null
+						? autolinker.link(
+								String(feature.properties['osm_type'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['railway'] !== null
+						? autolinker.link(
+								String(feature.properties['railway'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['shelter'] !== null
+						? autolinker.link(
+								String(feature.properties['shelter'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['short_name'] !== null
+						? autolinker.link(
+								String(feature.properties['short_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['bus'] !== null
+						? autolinker.link(
+								String(feature.properties['bus'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['source:alt_name'] !== null
+						? autolinker.link(
+								String(feature.properties['source:alt_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['description'] !== null
+						? autolinker.link(
+								String(feature.properties['description'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['alt_name'] !== null
+						? autolinker.link(
+								String(feature.properties['alt_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['layer'] !== null
+						? autolinker.link(
+								String(feature.properties['layer'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['wheelchair'] !== null
+						? autolinker.link(
+								String(feature.properties['wheelchair'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['alt_name:en'] !== null
+						? autolinker.link(
+								String(feature.properties['alt_name:en'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['disused:public_transport'] !== null
+						? autolinker.link(
+								String(feature.properties['disused:public_transport'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['local_ref'] !== null
+						? autolinker.link(
+								String(feature.properties['local_ref'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['old_name'] !== null
+						? autolinker.link(
+								String(feature.properties['old_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['name:pl'] !== null
+						? autolinker.link(
+								String(feature.properties['name:pl'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['name:en'] !== null
+						? autolinker.link(
+								String(feature.properties['name:en'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['official_name'] !== null
+						? autolinker.link(
+								String(feature.properties['official_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['tram'] !== null
+						? autolinker.link(
+								String(feature.properties['tram'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['ref'] !== null
+						? autolinker.link(
+								String(feature.properties['ref'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['public_transport'] !== null
+						? autolinker.link(
+								String(feature.properties['public_transport'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['name'] !== null
+						? autolinker.link(
+								String(feature.properties['name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                </table>';
+				var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+				layer.on('popupopen', function (e) {
+					addClassToPopupIfMedia(content, e.popup);
+				});
+				layer.bindPopup(content, { maxHeight: 400 });
+			}
+
+			function style_tram_stop_wroclawrailway_tram_stop_wrocaw_3_0() {
+				return {
+					pane: 'pane_tram_stop_wroclawrailway_tram_stop_wrocaw_3',
+					radius: 4.0,
+					opacity: 1,
+					color: 'rgba(35,35,35,1.0)',
+					dashArray: '',
+					lineCap: 'butt',
+					lineJoin: 'miter',
+					weight: 1,
+					fill: true,
+					fillOpacity: 1,
+					fillColor: 'rgba(255,158,23,1.0)',
+					interactive: true,
+				};
+			}
+			map.createPane('pane_tram_stop_wroclawrailway_tram_stop_wrocaw_3');
+			map.getPane(
+				'pane_tram_stop_wroclawrailway_tram_stop_wrocaw_3',
+			).style.zIndex = 403;
+			map.getPane('pane_tram_stop_wroclawrailway_tram_stop_wrocaw_3').style[
+				'mix-blend-mode'
+			] = 'normal';
+			var layer_tram_stop_wroclawrailway_tram_stop_wrocaw_3 = new L.geoJson(
+				json_tram_stop_wroclawrailway_tram_stop_wrocaw_3,
+				{
+					attribution: '',
+					interactive: true,
+					dataVar: 'json_tram_stop_wroclawrailway_tram_stop_wrocaw_3',
+					layerName: 'layer_tram_stop_wroclawrailway_tram_stop_wrocaw_3',
+					pane: 'pane_tram_stop_wroclawrailway_tram_stop_wrocaw_3',
+					onEachFeature: pop_tram_stop_wroclawrailway_tram_stop_wrocaw_3,
+					pointToLayer: function (feature, latlng) {
+						var context = {
+							feature: feature,
+							variables: {},
+						};
+						return L.circleMarker(
+							latlng,
+							style_tram_stop_wroclawrailway_tram_stop_wrocaw_3_0(feature),
+						);
+					},
+				},
+			);
+			bounds_group.addLayer(layer_tram_stop_wroclawrailway_tram_stop_wrocaw_3);
+			map.addLayer(layer_tram_stop_wroclawrailway_tram_stop_wrocaw_3);
+			function pop_uniwerystety_pktamenity_university_wrocaw_4(feature, layer) {
+				var popupContent =
+					'<table>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['fid'] !== null
+						? autolinker.link(
+								String(feature.properties['fid'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['full_id'] !== null
+						? autolinker.link(
+								String(feature.properties['full_id'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['osm_id'] !== null
+						? autolinker.link(
+								String(feature.properties['osm_id'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['osm_type'] !== null
+						? autolinker.link(
+								String(feature.properties['osm_type'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['amenity'] !== null
+						? autolinker.link(
+								String(feature.properties['amenity'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['start_date'] !== null
+						? autolinker.link(
+								String(feature.properties['start_date'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['memorial'] !== null
+						? autolinker.link(
+								String(feature.properties['memorial'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['historic'] !== null
+						? autolinker.link(
+								String(feature.properties['historic'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['door'] !== null
+						? autolinker.link(
+								String(feature.properties['door'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['support'] !== null
+						? autolinker.link(
+								String(feature.properties['support'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['inscription'] !== null
+						? autolinker.link(
+								String(feature.properties['inscription'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['advertising'] !== null
+						? autolinker.link(
+								String(feature.properties['advertising'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['tourism'] !== null
+						? autolinker.link(
+								String(feature.properties['tourism'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['image'] !== null
+						? autolinker.link(
+								String(feature.properties['image'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['artwork_type'] !== null
+						? autolinker.link(
+								String(feature.properties['artwork_type'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['gate'] !== null
+						? autolinker.link(
+								String(feature.properties['gate'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['dog'] !== null
+						? autolinker.link(
+								String(feature.properties['dog'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['alt_name'] !== null
+						? autolinker.link(
+								String(feature.properties['alt_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['level'] !== null
+						? autolinker.link(
+								String(feature.properties['level'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['surveillance:type'] !== null
+						? autolinker.link(
+								String(feature.properties['surveillance:type'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['surveillance'] !== null
+						? autolinker.link(
+								String(feature.properties['surveillance'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['man_made'] !== null
+						? autolinker.link(
+								String(feature.properties['man_made'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['location'] !== null
+						? autolinker.link(
+								String(feature.properties['location'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['camera:type'] !== null
+						? autolinker.link(
+								String(feature.properties['camera:type'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['official_name'] !== null
+						? autolinker.link(
+								String(feature.properties['official_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['contact:website'] !== null
+						? autolinker.link(
+								String(feature.properties['contact:website'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['maxwidth:physical'] !== null
+						? autolinker.link(
+								String(feature.properties['maxwidth:physical'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['entrance'] !== null
+						? autolinker.link(
+								String(feature.properties['entrance'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['bollard'] !== null
+						? autolinker.link(
+								String(feature.properties['bollard'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['motor_vehicle'] !== null
+						? autolinker.link(
+								String(feature.properties['motor_vehicle'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['horse'] !== null
+						? autolinker.link(
+								String(feature.properties['horse'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['addr:unit'] !== null
+						? autolinker.link(
+								String(feature.properties['addr:unit'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['department'] !== null
+						? autolinker.link(
+								String(feature.properties['department'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['fax'] !== null
+						? autolinker.link(
+								String(feature.properties['fax'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['internet_access'] !== null
+						? autolinker.link(
+								String(feature.properties['internet_access'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['phone'] !== null
+						? autolinker.link(
+								String(feature.properties['phone'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['email'] !== null
+						? autolinker.link(
+								String(feature.properties['email'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['toilets:wheelchair'] !== null
+						? autolinker.link(
+								String(feature.properties['toilets:wheelchair'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['operator:type'] !== null
+						? autolinker.link(
+								String(feature.properties['operator:type'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['ref'] !== null
+						? autolinker.link(
+								String(feature.properties['ref'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['old_name'] !== null
+						? autolinker.link(
+								String(feature.properties['old_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['wikipedia'] !== null
+						? autolinker.link(
+								String(feature.properties['wikipedia'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['wikidata'] !== null
+						? autolinker.link(
+								String(feature.properties['wikidata'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['vehicle'] !== null
+						? autolinker.link(
+								String(feature.properties['vehicle'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['motorcar'] !== null
+						? autolinker.link(
+								String(feature.properties['motorcar'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['bicycle'] !== null
+						? autolinker.link(
+								String(feature.properties['bicycle'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['name:pl'] !== null
+						? autolinker.link(
+								String(feature.properties['name:pl'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['name:en'] !== null
+						? autolinker.link(
+								String(feature.properties['name:en'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['opening_hours'] !== null
+						? autolinker.link(
+								String(feature.properties['opening_hours'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['office'] !== null
+						? autolinker.link(
+								String(feature.properties['office'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['locked'] !== null
+						? autolinker.link(
+								String(feature.properties['locked'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['foot'] !== null
+						? autolinker.link(
+								String(feature.properties['foot'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['website'] !== null
+						? autolinker.link(
+								String(feature.properties['website'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['short_name'] !== null
+						? autolinker.link(
+								String(feature.properties['short_name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['material'] !== null
+						? autolinker.link(
+								String(feature.properties['material'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['wheelchair'] !== null
+						? autolinker.link(
+								String(feature.properties['wheelchair'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['faculty'] !== null
+						? autolinker.link(
+								String(feature.properties['faculty'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['check_date'] !== null
+						? autolinker.link(
+								String(feature.properties['check_date'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['description'] !== null
+						? autolinker.link(
+								String(feature.properties['description'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['access'] !== null
+						? autolinker.link(
+								String(feature.properties['access'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['source:addr'] !== null
+						? autolinker.link(
+								String(feature.properties['source:addr'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['operator'] !== null
+						? autolinker.link(
+								String(feature.properties['operator'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['name'] !== null
+						? autolinker.link(
+								String(feature.properties['name'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['addr:street:sym_ul'] !== null
+						? autolinker.link(
+								String(feature.properties['addr:street:sym_ul'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['addr:street'] !== null
+						? autolinker.link(
+								String(feature.properties['addr:street'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['addr:postcode'] !== null
+						? autolinker.link(
+								String(feature.properties['addr:postcode'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['addr:housenumber'] !== null
+						? autolinker.link(
+								String(feature.properties['addr:housenumber'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['addr:country'] !== null
+						? autolinker.link(
+								String(feature.properties['addr:country'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['addr:city'] !== null
+						? autolinker.link(
+								String(feature.properties['addr:city'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                    <tr>\
+                        <td colspan="2">' +
+					(feature.properties['barrier'] !== null
+						? autolinker.link(
+								String(feature.properties['barrier'])
+									.replace(/'/g, "'")
+									.toLocaleString(),
+							)
+						: '') +
+					'</td>\
+                    </tr>\
+                </table>';
+				var content = removeEmptyRowsFromPopupContent(popupContent, feature);
+				layer.on('popupopen', function (e) {
+					addClassToPopupIfMedia(content, e.popup);
+				});
+				layer.bindPopup(content, { maxHeight: 400 });
+			}
+
+			function style_uniwerystety_pktamenity_university_wrocaw_4_0() {
+				return {
+					pane: 'pane_uniwerystety_pktamenity_university_wrocaw_4',
+					radius: 4.0,
+					opacity: 1,
+					color: 'rgba(35,35,35,1.0)',
+					dashArray: '',
+					lineCap: 'butt',
+					lineJoin: 'miter',
+					weight: 1,
+					fill: true,
+					fillOpacity: 1,
+					fillColor: 'rgba(164,113,88,1.0)',
+					interactive: true,
+				};
+			}
+			map.createPane('pane_uniwerystety_pktamenity_university_wrocaw_4');
+			map.getPane(
+				'pane_uniwerystety_pktamenity_university_wrocaw_4',
+			).style.zIndex = 404;
+			map.getPane('pane_uniwerystety_pktamenity_university_wrocaw_4').style[
+				'mix-blend-mode'
+			] = 'normal';
+			var layer_uniwerystety_pktamenity_university_wrocaw_4 = new L.geoJson(
+				json_uniwerystety_pktamenity_university_wrocaw_4,
+				{
+					attribution: '',
+					interactive: true,
+					dataVar: 'json_uniwerystety_pktamenity_university_wrocaw_4',
+					layerName: 'layer_uniwerystety_pktamenity_university_wrocaw_4',
+					pane: 'pane_uniwerystety_pktamenity_university_wrocaw_4',
+					onEachFeature: pop_uniwerystety_pktamenity_university_wrocaw_4,
+					pointToLayer: function (feature, latlng) {
+						var context = {
+							feature: feature,
+							variables: {},
+						};
+						return L.circleMarker(
+							latlng,
+							style_uniwerystety_pktamenity_university_wrocaw_4_0(feature),
+						);
+					},
+				},
+			);
+			bounds_group.addLayer(layer_uniwerystety_pktamenity_university_wrocaw_4);
+			map.addLayer(layer_uniwerystety_pktamenity_university_wrocaw_4);
+			setBounds();
+		</script>
+		<script src="https://unpkg.com/@turf/turf@6.5.0/turf.min.js"></script>
+
+		<script>
+			document.addEventListener('DOMContentLoaded', function () {
+				const wybor = document.getElementById('wybor-uczelni');
+				const checkboxUczelnie = document.getElementById('layer-uczelnia');
+				const checkboxPrzystanki = document.getElementById('layer-przystanki');
+
+				const poligony = layer_uniwersytety_poligonamenity_university_wrocaw_1;
+
+				const punkty = layer_uniwerystety_pktamenity_university_wrocaw_4;
+
+				const autobusy = layer_bus_stop_wroclawhighway_bus_stop_wrocaw_2;
+
+				const tramwaje = layer_tram_stop_wroclawrailway_tram_stop_wrocaw_3;
+
+				const nazwy = {
+					pwr: 'politechnika wroclawska',
+					uwr: 'uniwersytet wroclawski',
+					upwr: 'uniwersytet przyrodniczy',
+					umed: 'uniwersytet medyczny',
+					uew: 'uniwersytet ekonomiczny',
+					awf: 'akademia wychowania fizycznego',
+					awl: 'akademia wojsk ladowych',
+				};
+
+				function normalizuj(tekst) {
+					return String(tekst || '')
+						.toLowerCase()
+						.replace(/ł/g, 'l')
+						.normalize('NFD')
+						.replace(/[\u0300-\u036f]/g, '');
+				}
+
+				function pasujeUczelnia(obiekt, szukanaNazwa) {
+					const p = obiekt.properties || {};
+
+					if (p.amenity !== 'university') {
+						return false;
+					}
+
+					return [p.operator, p.name, p.official_name, p['name:pl']].some(
+						(wartosc) => normalizuj(wartosc).includes(szukanaNazwa),
+					);
+				}
+
+				function przystanekWBuforze(obiekt, bufor) {
+					if (!obiekt.geometry || obiekt.geometry.type !== 'Point') {
+						return false;
+					}
+
+					if (!bufor) {
+						return false;
+					}
+
+					const punkt = turf.point(obiekt.geometry.coordinates);
+
+					// Bufor wielu budynków: sprawdzamy każdy poligon osobno.
+					if (bufor.type === 'FeatureCollection') {
+						return bufor.features.some(function (poligon) {
+							return turf.booleanPointInPolygon(punkt, poligon);
+						});
+					}
+
+					// Bufor pojedynczego obiektu.
+					return turf.booleanPointInPolygon(punkt, bufor);
+				}
+
+				function aktualizujUczelnie() {
+					const szukanaNazwa = nazwy[wybor.value];
+
+					poligony.clearLayers();
+					punkty.clearLayers();
+					autobusy.clearLayers();
+					tramwaje.clearLayers();
+
+					if (!szukanaNazwa) {
+						checkboxUczelnie.checked = false;
+						checkboxPrzystanki.checked = false;
+
+						map.removeLayer(poligony);
+						map.removeLayer(punkty);
+						map.removeLayer(autobusy);
+						map.removeLayer(tramwaje);
+
+						return;
+					}
+
+					const wybranePoligony =
+						json_uniwersytety_poligonamenity_university_wrocaw_1.features.filter(
+							(f) => pasujeUczelnia(f, szukanaNazwa),
+						);
+
+					const wybranePunkty =
+						json_uniwerystety_pktamenity_university_wrocaw_4.features.filter(
+							(f) => pasujeUczelnia(f, szukanaNazwa),
+						);
+
+					poligony.addData({
+						type: 'FeatureCollection',
+						features: wybranePoligony,
+					});
+
+					punkty.addData({
+						type: 'FeatureCollection',
+						features: wybranePunkty,
+					});
+
+					const bufor = turf.buffer(
+						{
+							type: 'FeatureCollection',
+							features: wybranePoligony,
+						},
+						0.5,
+						{ units: 'kilometers' },
+					);
+
+					const autobusyWBuforze =
+						json_bus_stop_wroclawhighway_bus_stop_wrocaw_2.features.filter(
+							(f) => przystanekWBuforze(f, bufor),
+						);
+
+					const tramwajeWBuforze =
+						json_tram_stop_wroclawrailway_tram_stop_wrocaw_3.features.filter(
+							(f) => przystanekWBuforze(f, bufor),
+						);
+
+					autobusy.addData({
+						type: 'FeatureCollection',
+						features: autobusyWBuforze,
+					});
+
+					tramwaje.addData({
+						type: 'FeatureCollection',
+						features: tramwajeWBuforze,
+					});
+
+					checkboxUczelnie.checked = true;
+					checkboxPrzystanki.checked = true;
+
+					map.addLayer(poligony);
+					map.addLayer(punkty);
+					map.addLayer(autobusy);
+					map.addLayer(tramwaje);
+
+					const zasieg = L.latLngBounds([]);
+
+					[poligony, punkty, autobusy, tramwaje].forEach((warstwa) => {
+						const granice = warstwa.getBounds();
+
+						if (granice.isValid()) {
+							zasieg.extend(granice);
+						}
+					});
+
+					if (zasieg.isValid()) {
+						map.fitBounds(zasieg, {
+							padding: [40, 40],
+							maxZoom: 16,
+						});
+					}
+				}
+
+				wybor.addEventListener('change', aktualizujUczelnie);
+
+				aktualizujUczelnie();
+
+				checkboxUczelnie.addEventListener('change', function () {
+					if (checkboxUczelnie.checked) {
+						map.addLayer(poligony);
+						map.addLayer(punkty);
+					} else {
+						map.removeLayer(poligony);
+						map.removeLayer(punkty);
+					}
+				});
+
+				checkboxPrzystanki.addEventListener('change', function () {
+					if (checkboxPrzystanki.checked) {
+						map.addLayer(autobusy);
+						map.addLayer(tramwaje);
+					} else {
+						map.removeLayer(autobusy);
+						map.removeLayer(tramwaje);
+					}
+				});
+			});
+		</script>
+	</body>
+</html>
